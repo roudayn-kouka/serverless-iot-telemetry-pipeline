@@ -1,23 +1,25 @@
 'use strict';
 
+const { expect } = require('chai');
 const app = require('../../app.js');
-const chai = require('chai');
-const describe = require("mocha");
-const expect = chai.expect;
-let event, context;
 
-describe('Tests index', function () {
-    it('verifies successful response', async () => {
-        const result = await app.lambdaHandler(event, context);
+describe('API handlers', function () {
+    beforeEach(function () {
+        process.env.TABLE_NAME = 'telemetry-test';
+    });
 
-        expect(result).to.be.an('object');
-        expect(result.statusCode).to.equal(200);
-        expect(result.body).to.be.an('string');
+    it('returns 405 for unsupported methods', async function () {
+        const result = await app.lambda_handler({ httpMethod: 'PATCH' });
+        expect(result.statusCode).to.equal(405);
+    });
 
-        let response = JSON.parse(result.body);
-
-        expect(response).to.be.an('object');
-        expect(response.message).to.be.equal("hello world");
-        // expect(response.location).to.be.an("string");
+    it('returns 400 when a message key is incomplete', async function () {
+        const result = await app.lambda_handler({
+            httpMethod: 'GET',
+            pathParameters: { date: '2024-01-01' },
+            queryStringParameters: {},
+        });
+        expect(result.statusCode).to.equal(400);
+        expect(JSON.parse(result.body).message).to.equal('date and time are required');
     });
 });

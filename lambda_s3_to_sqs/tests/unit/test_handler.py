@@ -1,32 +1,24 @@
-import os
+from unittest.mock import Mock, patch
 
 from ... import app
 
 
-def test_lambda_handler_returns_0(post_event):
-    ret = app.lambda_handler(post_event, None)
-    assert ret == 0
+def test_convert_message_uses_utc():
+    result = app.convert_message({
+        "timestamp": "0", "location": "lab", "source": "sensor",
+        "local_dest": "router", "local_avg": "1.1",
+        "remote_dest": "cloud", "remote_avg": "2.2",
+    })
+    assert result["Item"]["date"]["S"] == "1970-01-01"
+    assert result["Item"]["time"]["S"] == "00:00:00"
 
 
-def test_process_messages_returns_0(messages):
-    ret = app.process_messages(messages)
-    assert ret == 0
-
-
-def test_convert_message_returns_two_keys(message_string):
-    ret = app.convert_message(message_string)
-    assert len(ret.keys()) == 2
-
-
-def test_convert_message_returns_correct_table(message_string):
-    ret = app.convert_message(message_string)
-    assert ret['TableName'] == os.getenv("TABLE_NAME")
-
-
-def test_send_sqs_message_returns_none(message_json):
-    ret = app.send_sqs_message(message_json)
-    assert ret is not None
-
-
-
-
+def test_read_csv_file_parses_quoted_values():
+    body = Mock()
+    body.read.return_value = (
+        b"timestamp,location,source,local_dest,local_avg,remote_dest,remote_avg\n"
+        b'0,"lab,west",sensor,router,1.1,cloud,2.2\n'
+    )
+    with patch.object(app.s3_client, "get_object", return_value={"Body": body}):
+        messages = app.read_csv_file("bucket", "telemetry.csv")
+    assert messages[0]["Item"]["location"]["S"] == "lab,west"

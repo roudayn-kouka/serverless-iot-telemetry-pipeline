@@ -1,18 +1,20 @@
 {
-  "name": "iot-messages",
+  "name": "serverless-iot-telemetry-pipeline-api",
   "version": "1.0.0",
-  "description": "IoT Messages",
+  "description": "API handlers for Serverless IoT Telemetry Pipeline",
   "main": "app.js",
-  "repository": "https://github.com/awslabs/aws-sam-cli/tree/develop/samcli/local/init/templates/cookiecutter-aws-sam-hello-nodejs",
-  "author": "SAM CLI",
+  "repository": "https://github.com/roudayn-kouka/Event-driven-Serverless-Architectures-with-AWS-Lambda-SQS-DynamoDB-and-API-Gateway",
+  "author": "Serverless IoT Telemetry Pipeline contributors",
   "license": "MIT",
-  "dependencies": {},
+  "dependencies": {
+    "aws-sdk": "^2.1692.0"
+  },
   "scripts": {
     "test": "mocha tests/unit/"
   },
   "devDependencies": {
     "chai": "^4.2.0",
     "mocha": "^6.1.4",
-    "aws-sdk": "latest"
+    "aws-sdk-mock": "^5.8.0"
   }
 }

@@ -1,182 +1,84 @@
 'use strict';
 
-console.log("Loading function");
+const AWS = require('aws-sdk');
+const docClient = new AWS.DynamoDB.DocumentClient();
 
-let AWS = require("aws-sdk");
-let docClient = new AWS.DynamoDB.DocumentClient();
-let params;
-let tableName;
-
-exports.getMessages = async (event, context) => {
-    console.debug("getMessage event:", event);
-
-    if (tableName == null) {
-        tableName = process.env.TABLE_NAME;
-    }
-
-    let params = {
-        TableName: tableName
-    };
-    console.debug(params);
-
-    // https://techsparx.com/software-development/aws/aws-sdk-promises.html
-    return await new Promise((resolve, reject) => {
-        docClient.scan(params, (error, data) => {
-            if (error) {
-                console.error(`getMessages ERROR=${error.stack}`);
-                resolve({
-                    statusCode: 400,
-                    error: `Could not get messages: ${error.stack}`
-                });
-            } else {
-                console.info(`getMessages data=${JSON.stringify(data)}`);
-                resolve({
-                    statusCode: 200,
-                    body: JSON.stringify(data)
-                });
-            }
-        });
-    });
+exports.lambda_handler = (event) => {
+    const method = event.httpMethod;
+    if (method === 'GET' && event.pathParameters) return exports.getMessage(event);
+    if (method === 'GET') return exports.getMessages(event);
+    if (method === 'POST') return exports.postMessage(event);
+    if (method === 'PUT') return exports.putMessage(event);
+    if (method === 'DELETE') return exports.deleteMessage(event);
+    return response(405, { message: 'Method not allowed' });
 };
 
-exports.getMessage = async (event, context) => {
-    console.debug("getMessage event:", event);
-
-    if (tableName == null) {
-        tableName = process.env.TABLE_NAME;
-    }
-    params = {
-        TableName: tableName,
-        Key: {
-            "date": event.pathParameters.date,
-            "time": event.queryStringParameters.time
-        }
+function response(statusCode, body) {
+    return {
+        statusCode,
+        headers: { 'Content-Type': 'application/json' },
+        body: body === undefined ? '' : JSON.stringify(body),
     };
-    console.debug(params.Key);
+}
 
-    return await new Promise((resolve, reject) => {
-        docClient.get(params, (error, data) => {
-            if (error) {
-                console.error(`getMessage ERROR=${error.stack}`);
-                resolve({
-                    statusCode: 400,
-                    error: `Could not get messages: ${error.stack}`
-                });
-            } else {
-                console.info(`getMessage data=${JSON.stringify(data)}`);
-                resolve({
-                    statusCode: 200,
-                    body: JSON.stringify(data)
-                });
-            }
-        });
-    });
+function keyFromEvent(event) {
+    const date = event.pathParameters && event.pathParameters.date;
+    const time = event.queryStringParameters && event.queryStringParameters.time;
+    if (!date || !time) throw new Error('date and time are required');
+    return { date, time };
+}
+
+function tableName() {
+    if (!process.env.TABLE_NAME) throw new Error('TABLE_NAME is not configured');
+    return process.env.TABLE_NAME;
+}
+
+async function run(operation, event, buildParams) {
+    try {
+        return response(200, await docClient[operation](buildParams(event)).promise());
+    } catch (error) {
+        console.error(`${operation} failed`, error);
+        const invalidRequest = error.message === 'date and time are required'
+            || error.message === 'UpdateExpression and values are required';
+        return response(invalidRequest ? 400 : 500,
+            { message: invalidRequest ? error.message : 'Internal server error' });
+    }
+}
+
+exports.getMessages = (event) => run('scan', event, () => ({ TableName: tableName() }));
+
+exports.getMessage = (event) => run('get', event, () => ({
+    TableName: tableName(), Key: keyFromEvent(event),
+}));
+
+exports.postMessage = async (event) => {
+    try {
+        const body = JSON.parse(event.body || '{}');
+        if (!body || typeof body !== 'object' || !body.Item) return response(400, { message: 'Item is required' });
+        await docClient.put({
+            TableName: tableName(), Item: body.Item,
+            ConditionExpression: 'attribute_not_exists(#date) AND attribute_not_exists(#time)',
+            ExpressionAttributeNames: { '#date': 'date', '#time': 'time' },
+        }).promise();
+        return response(201, body.Item);
+    } catch (error) {
+        console.error('postMessage failed', error);
+        return response(error.code === 'ConditionalCheckFailedException' ? 409 : 400,
+            { message: error.code === 'ConditionalCheckFailedException' ? 'Message already exists' : 'Invalid request' });
+    }
 };
 
-exports.postMessage = async (event, context) => {
-    console.debug("postMessage event:", event);
-
-    if (tableName == null) {
-        tableName = process.env.TABLE_NAME;
-    }
-
-    let parsedBody = JSON.parse(event.body);
-
-    params = {
-        TableName: tableName,
-        Item: parsedBody.Item
+exports.putMessage = (event) => run('update', event, () => {
+    const body = JSON.parse(event.body || '{}');
+    if (!body.UpdateExpression || !body.ExpressionAttributeValues) throw new Error('UpdateExpression and values are required');
+    return {
+        TableName: tableName(), Key: keyFromEvent(event),
+        UpdateExpression: body.UpdateExpression,
+        ExpressionAttributeValues: body.ExpressionAttributeValues,
+        ReturnValues: 'ALL_NEW',
     };
-    console.debug(params);
+});
 
-    return await new Promise((resolve, reject) => {
-        docClient.put(params, (error, data) => {
-            if (error) {
-                console.error(`postMessage ERROR=${error.stack}`);
-                resolve({
-                    statusCode: 400,
-                    error: `Could not post message: ${error.stack}`
-                });
-            } else {
-                console.info(`postMessage data=${JSON.stringify(data)}`);
-                resolve({
-                    statusCode: 201,
-                    body: JSON.stringify(data)
-                });
-            }
-        });
-    });
-};
-
-exports.putMessage = async (event, context) => {
-    console.debug("putMessage event:", event);
-
-    if (tableName == null) {
-        tableName = process.env.TABLE_NAME;
-    }
-
-    let parsedBody = JSON.parse(event.body);
-
-    params = {
-        TableName: tableName,
-        Key: {
-            "date": event.pathParameters.date,
-            "time": event.queryStringParameters.time
-        },
-        UpdateExpression: parsedBody.UpdateExpression,
-        ExpressionAttributeValues: parsedBody.ExpressionAttributeValues
-
-    };
-    console.debug(params);
-
-    return await new Promise((resolve, reject) => {
-        docClient.update(params, (error, data) => {
-            if (error) {
-                console.error(`putMessage ERROR=${error.stack}`);
-                resolve({
-                    statusCode: 400,
-                    error: `Could not update message: ${error.stack}`
-                });
-            } else {
-                console.info(`putMessage data=${JSON.stringify(data)}`);
-                resolve({
-                    statusCode: 204,
-                    body: JSON.stringify(data)
-                });
-            }
-        });
-    });
-};
-
-exports.deleteMessage = async (event, context) => {
-    console.debug("deleteMessage event:", event);
-
-    if (tableName == null) {
-        tableName = process.env.TABLE_NAME;
-    }
-    params = {
-        TableName: tableName,
-        Key: {
-            "date": event.pathParameters.date,
-            "time": event.queryStringParameters.time
-        }
-    };
-    console.debug(params.Key);
-
-    return await new Promise((resolve, reject) => {
-        docClient.delete(params, (error, data) => {
-            if (error) {
-                console.error(`deleteMessage ERROR=${error.stack}`);
-                resolve({
-                    statusCode: 400,
-                    error: `Could not delete messages: ${error.stack}`
-                });
-            } else {
-                console.info(`deleteMessage data=${JSON.stringify(data)}`);
-                resolve({
-                    statusCode: 200,
-                    body: JSON.stringify(data)
-                });
-            }
-        });
-    });
-};
+exports.deleteMessage = (event) => run('delete', event, () => ({
+    TableName: tableName(), Key: keyFromEvent(event),
+}));

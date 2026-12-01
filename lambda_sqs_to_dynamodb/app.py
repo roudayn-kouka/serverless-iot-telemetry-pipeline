@@ -1,40 +1,35 @@
+import json
 import logging
-from json import loads
+import os
 
 import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 
-# Set up logging
 logger = logging.getLogger()
-logger.setLevel(logging.DEBUG)
-
-logger.info('Loading function')
-
-dynamo_client = boto3.client('dynamodb')
+logger.setLevel(os.getenv("LOG_LEVEL", "INFO"))
+dynamo_client = boto3.client("dynamodb")
 
 
 def lambda_handler(event, context):
-    logger.debug('Received event: {}'.format(event))
-    operations = {
-        'DELETE': lambda dynamo, x: dynamo.delete_item(**x),
-        'POST': lambda dynamo, x: dynamo.put_item(**x),
-        'PUT': lambda dynamo, x: dynamo.update_item(**x),
-        'GET': lambda dynamo, x: dynamo.get_item(**x),
-        'GET_ALL': lambda dynamo, x: dynamo.scan(**x),
-        'BATCH_WRITE': lambda dynamo, x: dynamo.batch_write_item(**x),
-    }
-
-    for record in event['Records']:
-        payload = loads(record['body'], parse_float=str)
-        operation = record['messageAttributes']['Method']['stringValue']
-        if operation in operations:
-            try:
-                operations[operation](dynamo_client, payload)
-                logger.info('{} method successful'.format(operation))
-                logger.debug('Event payload: {}'.format(payload))
-            except Exception as e:
-                logger.error(e)
-                # return -1
-        else:
-            logger.error('Unsupported method \'{}\''.format(operation))
-            # return -1
-    return 0
+    """Apply SQS commands and report failed records for retry/DLQ handling."""
+    failures = []
+    for record in event.get("Records", []):
+        try:
+            payload = json.loads(record["body"], parse_float=str)
+            operation = record["messageAttributes"]["Method"]["stringValue"]
+            handler = {
+                "DELETE": dynamo_client.delete_item,
+                "POST": dynamo_client.put_item,
+                "PUT": dynamo_client.update_item,
+                "GET": dynamo_client.get_item,
+                "GET_ALL": dynamo_client.scan,
+                "BATCH_WRITE": dynamo_client.batch_write_item,
+            }.get(operation)
+            if handler is None:
+                raise ValueError("Unsupported operation: {}".format(operation))
+            handler(**payload)
+            logger.info("Operation %s succeeded for %s", operation, record["messageId"])
+        except (KeyError, TypeError, ValueError, BotoCoreError, ClientError) as error:
+            logger.exception("Could not process SQS record %s: %s", record.get("messageId"), error)
+            failures.append({"itemIdentifier": record.get("messageId")})
+    return {"batchItemFailures": failures}
